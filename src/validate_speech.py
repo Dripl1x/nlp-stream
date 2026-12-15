@@ -8,9 +8,12 @@ import zipfile
 from resources import Digest, Fetch, Locations, Root, Target
 
 
-def Prepare(FetchFiles, FleursOnly = False):
+def Prepare(FetchFiles, FleursOnly = False, Full = False):
     Hashes = json.loads(Target.read_text(encoding = "utf-8"))
-    Files = {Path: Url for Path, Url in Locations().items() if Path.endswith((".tsv", ".zip", "latency.model"))}
+    Required = (".tsv", ".zip", "latency.model")
+    if Full:
+        Required += ("src.spm.model",)
+    Files = {Path: Url for Path, Url in Locations().items() if Path.endswith(Required)}
     Name = "data/fleurs/ru_ru_train.tsv"
     Files[Name] = "https://huggingface.co/datasets/google/fleurs/resolve/70bb2e84b976b7e960aa89f1c648e09c59f894dd/data/ru_ru/train.tsv"
     Hashes[Name] = "a18a051553daba44130d323ff8c7387dcde64ce855ade317c53209c0922885dc"
@@ -436,7 +439,7 @@ if __name__ == "__main__":
     Choice.add_argument("--data", action = "store_true")
     Choice.add_argument("--selection", action = "store_true", help = "Проверка выбора моделей по dev без аудио")
     Args = Parser.parse_args()
-    Prepare(Args.fetch, FleursOnly = Args.selection)
+    Prepare(Args.fetch, FleursOnly = Args.selection, Full = Args.full)
     if Args.data or Args.selection:
         Published()
         if Args.selection:
