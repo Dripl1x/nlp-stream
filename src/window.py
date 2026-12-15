@@ -66,6 +66,8 @@ class Worker:
                     Session = Subtitles()
                 else:
                     Session = Subtitles(8, Accelerated[Mode])
+                from live_prefix import Prepare
+                Prepare(Session.Translator if Mode == "speech" else Session.Translation)
                 Offset = 160
             elif Mode in ["learned", "fast", "quality"]:
                 from captions import Live, Simultaneous
