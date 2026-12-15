@@ -1,0 +1,1 @@
+[{"split": "dev", "model": "start100", "tag": "confirm-second-burstdelay161-strip-65", "mode": "burstdelay161-strip-65", "input": "second", "n": 394, "unique": 150, "BLEU": 27.87139293428308, "chrF++": 54.10554235503871, "AL": 1.6461271624462377, "LAAL": 1.7203575814443097, "early": 393, "first": 1.77, "empty": 0, "joins": 0}]

@@ -1,0 +1,34 @@
+The audio files in this package are licensed under one of the following licenses:
+
+- Creative Commons Attribution-NonCommercial 4.0 International (CC BY-NC 4.0) <https://creativecommons.org/licenses/by-nc/4.0/> 
+- Creative Commons Attribution-NonCommercial-NoDerivs 3.0 (CC BY-NC-ND 3.0) <https://creativecommons.org/licenses/by-nc-nd/3.0/> 
+
+Audio from CK
+- License: CC BY-NC-ND 3.0
+- More info: http://www.manythings.org/tatoeba/
+
+Audio from Delian
+- License: CC BY-NC 4.0
+- More info: https://tatoeba.org/eng/user/profile/Delian
+
+Audio from BE
+- License: CC BY-NC 4.0
+- More info: https://tatoeba.org/eng/user/profile/BE
+
+Audio from Susan1430
+- License: CC BY-NC 4.0
+- More info: https://tatoeba.org/eng/user/profile/Susan1430
+
+Audio from rhys_mcg
+- License: CC BY-NC 4.0
+- More info: https://tatoeba.org/eng/user/profile/rhys_mcg
+
+Audio from pencil
+- License: CC BY-NC 4.0
+- More info: https://tatoeba.org/eng/user/profile/pencil
+
+
+
+The sentences in sentences_with_audio.csv are licensed under the following license:
+
+- Attribution 2.0 Generic (CC BY 2.0) <https://creativecommons.org/licenses/by/2.0/>

@@ -1,0 +1,6 @@
+ctranslate2==4.9.0
+numpy==2.5.3
+requests==2.34.2
+sacrebleu==2.6.0
+scipy==1.18.1
+sentencepiece==0.2.3

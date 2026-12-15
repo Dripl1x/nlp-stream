@@ -1,0 +1,1 @@
+[{"split": "dev", "model": "full100", "tag": "full", "mode": "offline", "n": 394, "unique": 150, "BLEU": 30.000418126214218, "chrF++": 55.95246246284553}]

@@ -1,0 +1,8 @@
+* -text
+*.pdf binary
+*.zip binary
+*.gz binary
+*.pt binary
+*.mp4 binary
+*.npz binary
+*.png binary
