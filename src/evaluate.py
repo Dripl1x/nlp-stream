@@ -1,15 +1,17 @@
 """Recompute the FLEURS and MCIF-ST comparisons from the recorded outputs."""
 
 import argparse
+import csv
 import gzip
 import json
 import re
+import zipfile
 from collections import defaultdict
 from pathlib import Path
 from statistics import mean
 
 import numpy as np
-from sacrebleu.metrics import BLEU
+from sacrebleu.metrics import BLEU, CHRF
 
 Data = Path(__file__).resolve().parents[1] / "data"
 Rate = 16000
@@ -26,6 +28,15 @@ def Words(Text):
     return re.findall(r"\b\w+\b", Text.casefold())
 
 
+def Common(Previous, Current):
+    Shared = 0
+    for A, B in zip(Previous, Current):
+        if A != B:
+            break
+        Shared += 1
+    return Shared
+
+
 def Display(Row, Version):
     Record = Row["versions"][Version]
     End = Row["samples"]
@@ -33,11 +44,7 @@ def Display(Row, Version):
     Edits = 0
     for Time, Line in Record["screen"]:
         Current = Words(Line)
-        Shared = 0
-        for A, B in zip(Previous, Current):
-            if A != B:
-                break
-            Shared += 1
+        Shared = Common(Previous, Current)
         Edits += Shared < len(Previous)
         # Replacing a word also resets the stability times of all later words.
         Stable = Stable[:Shared] + [Time] * (len(Current) - Shared)
@@ -65,8 +72,8 @@ def Interval(Name, Changes, Digits):
     print(f"{Name:<29} {Changes[0]:+.{Digits}f}  [{Low:+.{Digits}f}, {High:+.{Digits}f}]")
 
 
-def Fleurs(Rows):
-    # Repeated readings of one sentence stay together in each bootstrap sample.
+def Bootstrap(Rows, Versions):
+    # All readings of one sentence stay together in each paired bootstrap draw.
     Keys, Index = np.unique([R["key"] for R in Rows], return_inverse=True)
     N = len(Keys)
     Random = np.random.default_rng(42)
@@ -75,26 +82,115 @@ def Fleurs(Rows):
     Metric = BLEU(tokenize="13a", force=True)
     References = [[R["target"] for R in Rows]]
     Runs = {}
-    print(f"FLEURS test, {len(Rows)} recordings, {N} sentences")
+    for Version in Versions:
+        Texts = [R["versions"][Version]["text"] for R in Rows]
+        # Corpus BLEU is nonlinear. Sum the n-gram counts before scoring each draw.
+        Parts = Metric._extract_corpus_statistics(Texts, References)
+        Lag = [LAAL(R, Version) for R in Rows]
+        Edits = [Display(R, Version)[0] for R in Rows] if Version in ("v5", "v6") else np.zeros(len(Rows))
+        Groups = np.zeros((N, 3 + len(Parts[0])))
+        np.add.at(Groups, Index, np.column_stack((np.ones(len(Rows)), Lag, Edits, Parts)))
+        Totals = Weights @ Groups
+        Scores = np.array([Metric._compute_score_from_stats(T[3:].tolist()).score for T in Totals])
+        Runs[Version] = {"BLEU": Scores, "LAAL": Totals[:, 1] / Totals[:, 0],
+                         "edits": Totals[:, 2] / Totals[:, 0],
+                         "empty": sum(not T.strip() for T in Texts),
+                         "chrF++": CHRF(word_order=2).corpus_score(Texts, References).score}
+    return Runs
+
+
+def Fleurs(Rows):
+    Shared = [R for R in Rows if all(R["versions"][V]["text"].strip() for V in ("v6", "hikari"))]
+    Full = Bootstrap(Rows, ("v5", "v6", "regular", "hikari"))
+    Loud = [R for R in Rows if R["rms_dbfs"] >= -40]
+    print(f'FLEURS test, {len(Rows)} recordings, {len(set(R["key"] for R in Rows))} sentences')
     print("       Edits    Three by 2 s    Before end     BLEU    LAAL (s)")
     for Version in ("v5", "v6"):
-        Texts = [R["versions"][Version]["text"] for R in Rows]
-        # Sum n-gram counts before computing corpus BLEU on each resample.
-        Parts = Metric._extract_corpus_statistics(Texts, References)
-        Metrics = [Display(R, Version) for R in Rows]
-        Edits, Early, Before, Length = np.sum(Metrics, axis=0)
-        Groups = np.zeros((N, 2 + len(Parts[0])))
-        np.add.at(Groups, Index, np.column_stack((np.ones(len(Rows)), np.array(Metrics)[:, 0], Parts)))
-        Totals = Weights @ Groups
-        Scores = np.array([Metric._compute_score_from_stats(T[2:].tolist()).score for T in Totals])
-        Changes = Totals[:, 1] / Totals[:, 0]
-        Runs[Version] = Changes, Scores
-        Lag = mean(LAAL(R, Version) for R in Rows)
-        print(f"{Version}    {Edits / len(Rows):6.3f}       {Early:3d}/{len(Rows)}"
-              f"         {Before / Length:6.2%}    {Scores[0]:6.2f}      {Lag:5.2f}")
+        Run = Full[Version]
+        _, Early, Before, Length = np.sum([Display(R, Version) for R in Rows], axis=0)
+        print(f'{Version}    {Run["edits"][0]:6.3f}       {Early:3d}/{len(Rows)}'
+              f'         {Before / Length:6.2%}    {Run["BLEU"][0]:6.2f}      {Run["LAAL"][0]:5.2f}')
     print("\nv6 minus v5 (95% CI)")
-    Interval("Edits per recording", Runs["v6"][0] - Runs["v5"][0], 3)
-    Interval("BLEU", Runs["v6"][1] - Runs["v5"][1], 3)
+    Interval("Edits per recording", Full["v6"]["edits"] - Full["v5"]["edits"], 3)
+    Interval("BLEU", Full["v6"]["BLEU"] - Full["v5"]["BLEU"], 3)
+    for Label, Sample in (("All", Rows), ("Both nonempty", Shared), ("RMS >= -40 dBFS", Loud)):
+        Runs = Full if Sample is Rows else Bootstrap(Sample, ("v6", "hikari"))
+        print(f'\n{Label}: {len(Sample)} recordings, {len(set(R["key"] for R in Sample))} sentences')
+        print("              Empty     BLEU   chrF++   LAAL (s)")
+        for Version, Run in Runs.items():
+            if Version == "v5":
+                continue
+            Name = {"v6": "v6", "regular": "v6, 320 ms", "hikari": "Hikari"}[Version]
+            print(f'{Name:<13} {Run["empty"]:5}    {Run["BLEU"][0]:5.2f}   '
+                  f'{Run["chrF++"]:6.2f}      {Run["LAAL"][0]:5.2f}')
+        for Score in ("BLEU", "LAAL"):
+            Interval(f"v6 minus Hikari, {Score}", Runs["v6"][Score] - Runs["hikari"][Score], 3)
+    Late = sum(R["versions"]["hikari"]["flush_steps"] > 0 for R in Rows)
+    print(f"\nHikari added text during the extra silent blocks on {Late}/{len(Rows)} clips.")
+    Levels(Rows)
+
+
+def Levels(Rows):
+    # The observed levels have a gap between -45 and -35 dBFS.
+    Readings = defaultdict(lambda: ([], []))
+    for Row in Rows:
+        Nonempty = bool(Row["versions"]["hikari"]["text"].strip())
+        Readings[Row["key"]][Nonempty].append(Row["rms_dbfs"])
+    Gaps = [mean(B) - mean(A) for A, B in Readings.values() if A and B]
+    print(f"\nLower mean level for empty readings of the same sentence: {sum(G > 0 for G in Gaps)}/{len(Gaps)}")
+    Quiet = [R["rms_dbfs"] for R in Rows if R["rms_dbfs"] < -40]
+    Loud = [R["rms_dbfs"] for R in Rows if R["rms_dbfs"] >= -40]
+    print(f"RMS ranges (dBFS): {min(Quiet):.2f} to {max(Quiet):.2f} and {min(Loud):.2f} to {max(Loud):.2f}")
+
+
+def Meta(Rows, Directory):
+    with zipfile.ZipFile(Directory / "evaluation_data_ids.zip") as Archive:
+        Ids = Archive.read("evaluation_data_ids/s2tt_fleurs_ids/test_fleurs_eng-rus.ids").decode().splitlines()
+    if Ids != [R["id"] for R in Rows]:
+        raise ValueError("Different recordings or order")
+    with zipfile.ZipFile(Directory / "seamless_streaming.zip") as Archive:
+        Table = csv.DictReader(Archive.read("streaming_metrics/s2tt.csv").decode("utf-8-sig").splitlines())
+        Points = sorted((float(R["threshold"]), float(R["bleu13a"]), float(R["LAAL"]))
+                        for R in Table if R["src"] == "eng" and R["tgt"] == "rus")
+    if len(Points) != 4:
+        raise ValueError("Expected four English-to-Russian thresholds")
+    print(f"\nMatched {len(Ids)} IDs to SeamlessStreaming, English to Russian")
+    print("Threshold    BLEU    LAAL (s)")
+    for Threshold, Score, Lag in Points:
+        print(f"{Threshold:6.1f}      {Score:5.1f}      {Lag:.2f}")
+
+
+def Prefixes(Record):
+    if "emissions" in Record:
+        for Time, Size in Record["emissions"]:
+            yield Time, Record["text"][:Size]
+    else:
+        Text = ""
+        for Time, Piece in Record["commits"]:
+            Text = (Text + " " + Piece).strip()
+            yield Time, Text
+
+
+def CheckTimes(Rows, Model):
+    import sentencepiece as spm
+
+    Tokenizer = spm.SentencePieceProcessor(model_file=str(Model))
+    for Row in Rows:
+        if len(Tokenizer.encode(Row["target"])) != Row["reference_tokens"]:
+            raise ValueError(f'Inconsistent reference length for {Row["id"]}')
+        for Version, Record in Row["versions"].items():
+            if "token_times" not in Record:
+                continue
+            Previous, Times, Text = [], [], ""
+            for Time, Text in Prefixes(Record):
+                # A word fragment may be split differently when the next character arrives.
+                Current = Tokenizer.encode(Text)
+                Shared = Common(Previous, Current)
+                Times = Times[:Shared] + [Time] * (len(Current) - Shared)
+                Previous = Current
+            if Text != Record["text"] or Times != Record["token_times"]:
+                raise ValueError(f'Inconsistent emissions for {Version}, {Row["id"]}')
+    print(f"Verified SentencePiece times for {len(Rows)} recordings")
 
 
 def XComet(Entry):
@@ -170,8 +266,11 @@ def Example(Rows, Id):
     Streams = {"GigaAM": Row["transcript"]}
     for Version in ("v5", "v6"):
         Streams[Version] = Row["versions"][Version]["screen"]
+    Streams["Hikari"] = list(Prefixes(Row["versions"]["hikari"]))
     for Name, Events in Streams.items():
         print(f"\n{Name}")
+        if not Events:
+            print("No text emitted.")
         Previous = ""
         for Time, Text in Events:
             if Text != Previous:
@@ -182,10 +281,18 @@ def Example(Rows, Id):
 if __name__ == "__main__":
     Parser = argparse.ArgumentParser(description=__doc__)
     Parser.add_argument("--example", help="show the sequence of subtitles for a FLEURS recording")
+    Parser.add_argument("--meta", type=Path, help="directory with the two original Meta archives")
+    Parser.add_argument("--tokenizer", type=Path, help="check the token times with the SeamlessM4T tokenizer")
+    Parser.add_argument("--fleurs-only", action="store_true", help="skip MCIF-ST")
     Args = Parser.parse_args()
     Rows = list(Read("fleurs"))
+    if Args.meta:
+        Meta(Rows, Args.meta)
+    if Args.tokenizer:
+        CheckTimes(Rows, Args.tokenizer)
     if Args.example:
         Example(Rows, Args.example)
     else:
         Fleurs(Rows)
-        MCIF()
+        if not Args.fleurs_only:
+            MCIF()
