@@ -1,1 +1,0 @@
-[{"split": "dev", "model": "mixed100", "tag": "confirm-burst-burstbridge-strip-65", "mode": "burstbridge-strip-65", "input": "burst", "n": 394, "unique": 150, "BLEU": 25.544790080724297, "chrF++": 52.413288951016376, "AL": 1.283131086248627, "LAAL": 1.3602731039405171, "early": 394, "first": 0.97, "empty": 0, "joins": 0}]

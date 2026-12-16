@@ -1,84 +1,68 @@
-# Синхронный перевод английской речи в русские субтитры
+# Simultaneous speech translation with revisable subtitles
 
-Казарин Евгений · ВШЭ · NLP
+Evgeniy Kazarin, HSE University · [Report](report.pdf)
 
-[Отчёт](report/report.pdf) · [Видео со звуком, 37 с](demo/subtitles.mp4) · [Как повторить эксперименты](src/README.md) · [Все результаты на отдельных фразах](src/results/replay/comparison.csv)
+How early can a translator show the first few words of a subtitle without having to change them? I count a word as stable once it and all preceding words stay unchanged. I count one edit per update that removes or replaces words already on screen.
 
-Диктор произносит *The surface of the Moon is made of rocks and dust.* Через 1,29 с предыдущая версия показывает «Поверхность Луны сделана». Только через 2,89 с от начала речи «сделана» меняется на «состоит». В новой версии «Поверхность Луны состоит» можно прочитать через 1,45 с. Дальше эти слова уже не меняются. Окончательный перевод всей записи у обеих версий совпадает с эталоном.
+## English to Russian
 
-![Время появления и подтверждения каждого из первых трёх слов](report/timing.png)
+For v5, I trained a word stability classifier on artificially truncated sentences. For v6, I [trained the classifier](src/StabilitySpeech.ipynb) on successive partial transcripts from [GigaAM v4](https://github.com/salute-developers/GigaAM). I also [fine-tuned OPUS-MT](src/PrefixTranslation.ipynb) on complete sentences and on prefixes whose translations remained stable as more speech arrived.
 
-По итоговым текстам не видно, когда зрителю пришлось перечитать строку. Поэтому для каждой записи сохраняются все изменения субтитров, время показа и момент подтверждения каждого слова. После подтверждения слово уже нельзя исправить.
+| Measure on [FLEURS](https://huggingface.co/datasets/google/fleurs) test | v5 | v6 |
+|:--|--:|--:|
+| Edits per recording | 2.03 | 1.45 |
+| Recordings with three stable words by 2 s | 357 / 636 | 404 / 636 |
+| Final words stable before speech ended | 88.7% | 81.6% |
+| BLEU | 26.02 | 26.22 |
+| LAAL (s) | 1.74 | 1.73 |
 
-## Качество и задержка
+With v6, the number of edits per recording fell by 28.3% (mean reduction 0.57, 95% CI 0.46 to 0.69). Three words were stable within two seconds in 47 more recordings, but the share of words stable before the end of speech fell by 7.1 percentage points. The BLEU difference was small and uncertain (+0.20, 95% CI −0.78 to 1.19).
 
-Проверка на 636 аудиозаписях FLEURS с переводом с английского на русский. Первые две строки получены с теми же моделями распознавания и перевода, что и v6. Меняется правило подтверждения слов.
+## German, Italian and Chinese
 
-| Система | BLEU ↑ | chrF++ ↑ | AL, с ↓ | LAAL, с ↓ | Правок на запись ↓ |
-|---|---:|---:|---:|---:|---:|
-| Local Agreement | 23,45 | 49,73 | 1,16 | 1,27 | 0,97 |
-| wait-5 | 23,38 | 49,42 | 1,43 | 1,59 | 1,59 |
-| [SeamlessStreaming, порог 0,4](https://dl.fbaipublicfiles.com/seamless/metrics/streaming/seamless_streaming.zip) | 23,9 | — | 1,86 | 1,96 | — |
-| v5 | 26,02 | 51,76 | 1,66 | 1,74 | 2,03 |
-| **v6** | **26,22** | **52,24** | **1,64** | **1,73** | **1,45** |
+I used the same 21 talks from the [MCIF-ST](https://huggingface.co/datasets/FBK-MT/MCIF-ST) development set for all three languages. For German and Italian I compared translating whole utterances with splitting them at sentence boundaries. For Chinese I retried decoding when a phrase repeated several times.
 
-Результаты SeamlessStreaming взяты из файла `streaming_metrics/s2tt.csv` для `eng → rus`. Из четырёх порогов выбран лучший по BLEU, при равенстве по меньшей задержке. По сравнению с этой строкой у v6 **на 2,32 пункта выше BLEU и на 0,23 с меньше LAAL**. Использованы [те же 636 записей](https://dl.fbaipublicfiles.com/seamless/metrics/evaluation_data_ids.zip), токенизация 13a для BLEU и токены SentencePiece для задержки. Модель Meta повторно не запускалась. В обоих экспериментах обрезана тишина, но границы могли получиться разными. Для v6 использовалась обучающая часть FLEURS. В начале фразы v6 проверяет расшифровку каждые 160 мс. В [программе оценки Meta](https://github.com/facebookresearch/seamless_communication/blob/main/src/seamless_communication/cli/streaming/evaluate.py#L52) шаг составляет 320 мс. [Методика Meta, раздел 5.3.1](https://arxiv.org/pdf/2312.05187#page=49).
+| Target | Method | BLEU | XCOMET-XL | LongYAAL (s) |
+|:--|:--|--:|--:|--:|
+| German | Whole utterance | 27.19 | 0.7850 | 3.13 |
+| German | Sentence split | 30.06 | 0.8036 | 2.51 |
+| German | Hikari, server settings | 25.13 | 0.7819 | 3.43 |
+| German | Hikari, client settings | 24.41 | 0.7856 | 1.34 |
+| Italian | Whole utterance | 40.86 | 0.7498 | 2.69 |
+| Italian | Sentence split | 42.99 | 0.7519 | 2.33 |
+| Chinese | Whole utterance | 44.94 | 0.7085 | 2.62 |
+| Chinese | Repetition check | 45.00 | 0.7093 | 2.62 |
 
-![Качество, задержка и время устойчивого появления первых трёх слов](src/results/replay/quality.png)
+For German, sentence splitting reduced lag by 0.62 s and raised XCOMET-XL by 0.0186 (95% CI 0.0079 to 0.0299). [Hikari](https://github.com/sbintuitions/hikari) had the lowest lag with its client settings. The XCOMET-XL difference from the Hikari client was inconclusive (+0.0179, 95% CI −0.0041 to 0.0423). In Chinese, only one utterance changed, affecting two of 919 aligned segments.
 
-По сравнению с v5 в среднем на 28% меньше исправлений. В 404 записях из 636 первые три слова появились в окончательном виде за две секунды. Раньше таких записей было 357. По [парному бутстрэпу](src/results/replay/uncertainty.csv) с группировкой по 344 предложениям 95%-й интервал разности составляет от 3,04 до 11,70 процентного пункта. Для BLEU разность равна +0,20 с интервалом от −0,78 до +1,19. По этим результатам нельзя уверенно говорить о росте BLEU относительно v5.
+## Reproducing the results
 
-После первых слов v6 чаще ждёт подтверждения. До конца речи успевают появиться и остаться на экране 81,6% итоговых слов против 88,7% в v5. На коротких фразах Tatoeba отставание LAAL выросло с 1,31 до 1,39 с. Одинаковая для всех фраз пауза перед первой фиксацией особенно заметна, когда вся запись занимает две секунды.
+With Python 3.12, run the following from the repository root.
 
-## Перевод без готовых границ реплик
-
-Для каждой из 344 фраз FLEURS выбрали одно чтение. Записи перемешали и соединили по 12, оставив исходные паузы. У предыдущей версии было 197 пропущенных границ и 145 лишних. У новой осталось 26 пропущенных и 46 лишних. В таблице приведён BLEU на целых блоках.
-
-| Записи и паузы | v5 | v5 с новыми границами | v6 |
-|---|---:|---:|---:|
-| FLEURS, исходные паузы | 24,15 | 27,24 | 26,55 |
-| FLEURS, тишина 400 мс | 23,83 | 26,95 | 27,16 |
-| Tatoeba, тишина 400 мс | 35,06 | 47,40 | 47,56 |
-
-Если в v5 заменить только поиск границ, BLEU на FLEURS с исходными паузами вырастет на 3,09 пункта. Для полной v6 выигрыш относительно v5 составляет 2,40 с 95%-м интервалом от 1,08 до 3,77. В [этом опыте](src/results/chains/comparison.csv) перевод и эталон сравниваются целыми блоками. В [бутстрэп](src/blocks.py) тоже попадают целые блоки.
-
-На Tatoeba с ровными паузами в 400 мс разница самая большая. В первые десять секунд v5 ждёт 720 мс тишины, поэтому часто склеивает несколько коротких предложений в одну реплику. В этом опыте тишина добавлена между записями специально.
-
-На [пяти докладах ACL 60/60](src/results/acl6060/comparison.csv) переводчик получает 56 минут 48 секунд непрерывной речи. На 100 итоговых слов пришлось 6,04 исправления в v6 против 12,08 в v5. Исправлений меньше во всех пяти докладах. На секунду звука ушло 0,402 с вычислений вместо 0,474 с. BLEU по всем докладам снизился с 24,76 до 24,39. В докладе 567 максимальное ожидание звука в очереди снизилось с 19,08 до 2,16 с при росте BLEU с 20,07 до 21,84. В докладе 468 для 95% блоков ожидание не превышало 0,49 с вместо 2,71 с, но BLEU упал с 30,46 до 27,90. Очередь показывает, как долго блок звука ждал начала обработки. После этого ещё нужно распознать речь и перевести её.
-
-## Сколько ждёт зритель
-
-В таблице выше задержка вычислена по длине полученного звука. Для [отдельного замера](src/results/latency/selected/detail.csv) 12 записей соединили в поток длиной 98,864 с. Блоки поступают по 40 мс, границы реплик система определяет сама. Учтены время вычислений и очередь. Задержка аудиодрайвера и отрисовки окна не измерялась.
-
-| Момент от начала речи | v5 | v6 |
-|---|---:|---:|
-| Первое слово | 0,87 с | 0,52 с |
-| Первые три слова | 1,12 с | 1,02 с |
-| Первые три слова без дальнейших правок | 1,94 с | 1,55 с |
-| Первые пять слов без дальнейших правок | 3,48 с | 3,55 с |
-
-На NVIDIA GeForce RTX 5070 готовый перевод появлялся через 0,35 с после окончания речи вместо 0,89 с. Время в таблице и задержка в конце фразы усреднены по медианам трёх прогонов. На секунду аудио уходило 0,218 с вычислений вместо 0,361 с. На подготовку моделей ушло 7,75 с вместо 3,69 с.
-
-## Как проверить
-
-Из корня репозитория в окружении Python 3.12 можно пересчитать метрики по [журналу FLEURS](src/results/fleurs.jsonl.gz). Для этого достаточно SacreBLEU. Видеокарта и веса моделей не требуются.
-
-```text
-cd src
-python -m pip install sacrebleu==2.6.0
-python verify_results.py
-python verify_results.py --example 851494165324091609
-python verify_results.py --example 6927296460002744628
+```bash
+python -m pip install numpy sacrebleu==2.6.0 PyYAML
+python -m pip install --no-deps omnisteval==0.1.10
+python src/evaluate.py
+python src/evaluate.py --example 851494165324091609
 ```
 
-На записи с Луной v6 показывает третье слово в 1,45 с и подтверждает его в 1,61 с. Во второй обе версии пишут «Клиенты» вместо «Растения». В 1,61 с v6 зафиксировала слово по двум последовательным вариантам с *Clients*. В 2,09 с распознавание сменилось на *Plants*. Исправлять начало было уже поздно.
+These commands recompute both tables on CPU from saved translations, timestamps and [XCOMET-XL](https://huggingface.co/eole-nlp/xcomet-xl-eole-fp16) model outputs, then show how one subtitle changed. Both lag measures use committed text and exclude computation time. I resampled 344 distinct sentences on FLEURS and 21 talks on MCIF-ST for the paired bootstrap intervals.
 
-[Инструкция](src/README.md) включает сверку с оригиналами FLEURS и Meta, пересчёт доверительных интервалов, подготовку моделей и запуск приложения через [Start.cmd](src/Start.cmd). На подготовленном компьютере нужно один раз нажать «Согласование перевода», чтобы включить «Синхронно», затем выбрать «Послушать пример» или «Звук системы». Многоточие означает, что последние слова ещё могут измениться.
+The following example translates the same partial English transcripts into German.
 
-## Как устроен перевод
+```bash
+python -m pip install ctranslate2==4.9.0 sentencepiece opencc-python-reimplemented huggingface_hub==0.36.0
+python src/streaming.py --language de
+```
 
-1. [GigaAM v4](https://github.com/salute-developers/GigaAM) через LocalTranscriber уточняет английский текст по доступной части записи. Первое распознавание запускается через 490 мс.
-2. [OPUS-MT](https://huggingface.co/Helsinki-NLP/opus-mt-tc-big-en-zle) строит восемь продолжений с тем же подтверждённым началом. На коротких входах используется [версия, обученная также на отрывках](src/PrefixTranslation.ipynb).
-3. [Модель устойчивости слов](src/StabilitySpeech.ipynb) учитывает изменения расшифровки и перевода. [Правило фиксации](src/speech_policy.py) определяет, сколько слов останутся в строке. [Правило показа](src/draft.py) разрешает вывести ещё до трёх предварительных слов.
+[German, Italian and Chinese](src/multilingual.py) use QuickMT (`de`, `it`, `zh`). For [Russian](src/streaming.py), first export the two [OPUS-MT](https://huggingface.co/Helsinki-NLP/opus-mt-tc-big-en-zle) models with the supplied adapters.
 
-[Непрерывная речь](src/results/chains/comparison.csv) · [Пять докладов ACL 60/60](src/results/acl6060/comparison.csv) · [План сравнения](src/results/replay/decision.json) · [Источники и условия использования](src/README.md#источники-и-условия-использования)
+```bash
+python -m pip install torch transformers==4.57.6 safetensors
+python src/adapt.py
+python src/streaming.py --language ru
+```
+
+The first run downloads the required model files. The default CPU decoder uses INT8 and can differ from the FP16 runs in the report. Brackets mark words that can still change.
+
+Training examples and evaluation records are derived from Google FLEURS and FBK MCIF-ST ([CC BY 4.0](https://creativecommons.org/licenses/by/4.0/)).

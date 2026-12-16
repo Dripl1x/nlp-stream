@@ -1,11 +1,12 @@
-import os
+"""Word-level features and the two stability classifiers."""
+
+import hashlib
+import json
 from pathlib import Path
 
-import ctranslate2
 import numpy as np
-import sentencepiece
 
-Root = Path(__file__).resolve().parent
+Root = Path(__file__).resolve().parents[1]
 Marks = ".,!?:;…—- "
 
 
@@ -13,54 +14,30 @@ def Clean(Word):
     return Word.strip(Marks).lower()
 
 
-class Quick:
-    def __init__(self, Device = "cpu", Threads = 2, Name = "quick"):
-        Folder = Root / "models" / Name
-        self.Tag = []
-        SourceFile = "src.spm.model"
-        TargetFile = "tgt.spm.model"
-        if Name in ["large", "precise"]:
-            self.Tag = [">>rus<<"]
-            SourceFile = "source.spm"
-            TargetFile = "target.spm"
-        self.Source = sentencepiece.SentencePieceProcessor(model_file = str(Folder / SourceFile))
-        self.Target = sentencepiece.SentencePieceProcessor(model_file = str(Folder / TargetFile))
-        Precision = "int8"
-        if Device == "cuda":
-            import torch
-            Library = Path(torch.__file__).parent / "lib"
-            self.Handle = os.add_dll_directory(str(Library))
-            os.environ["PATH"] = str(Library) + os.pathsep + os.environ["PATH"]
-            Precision = "float16"
-        self.Model = ctranslate2.Translator(str(Folder), device = Device, compute_type = Precision,
-                                           intra_threads = Threads, inter_threads = 1)
+def Read(File):
+    return json.loads(File.read_text(encoding = "utf-8"))
 
-    def Batch(self, Pairs, Final = False, Beam = 4):
-        Sources = []
-        Prefixes = []
-        for Text, Published in Pairs:
-            Sources.append(self.Tag + self.Source.encode(Text, out_type = str) + ["</s>"])
-            Prefixes.append(self.Target.encode(Published, out_type = str))
-        Limit = max(2 * max(map(len, Sources)) + 12, max(map(len, Prefixes)) + 10)
-        Number = 3
-        if Final:
-            Number = 1
-        Output = self.Model.translate_batch(Sources, target_prefix = Prefixes, beam_size = Beam,
-                                            num_hypotheses = Number, disable_unk = True,
-                                            max_decoding_length = Limit, no_repeat_ngram_size = 5,
-                                            return_scores = not Final, return_attention = not Final)
-        Answers = []
-        for Pair, Source, Prefix, Part in zip(Pairs, Sources, Prefixes, Output):
-            Start = len(Prefix)
-            if Part.hypotheses[0][:Start] != Prefix:
-                raise ValueError("Изменился опубликованный текст")
-            Tails = [Tokens[Start:] for Tokens in Part.hypotheses]
-            Options = [self.Target.decode(Tokens).split() for Tokens in Tails]
-            Features = []
-            if not Final and Options[0]:
-                Features = Describe(Pair[0], Source, Tails[0], Options, Part.scores, Part.attention[0][Start:])
-            Answers.append((Options, Features))
-        return Answers
+
+def Hash(Record):
+    Text = json.dumps(Record, sort_keys = True, ensure_ascii = False).encode("utf-8")
+    return hashlib.sha256(Text).hexdigest()
+
+
+def Save(File, Record):
+    File.parent.mkdir(parents=True, exist_ok=True)
+    File.write_text(json.dumps(Record, ensure_ascii=False, indent=2), encoding="utf-8")
+
+
+def Load(Split):
+    with np.load(Root / "data" / "features.npz", allow_pickle=False) as Data:
+        return tuple(Data[f"{Split}_{Field}"] for Field in ("X", "Y", "keys"))
+
+
+def Common(A, B):
+    for Index, (X, Y) in enumerate(zip(A, B)):
+        if X != Y:
+            return Index
+    return min(len(A), len(B))
 
 
 def Describe(Text, Source, Tokens, Options, Scores, Attention):
@@ -101,7 +78,7 @@ def Describe(Text, Source, Tokens, Options, Scores, Attention):
 
 class Predictor:
     def __init__(self, File):
-        self.Weights = dict(np.load(File))
+        self.Weights = dict(np.load(File, allow_pickle=False))
 
     def Predict(self, Features):
         Values = self.Weights
@@ -111,3 +88,107 @@ class Predictor:
             Probability = 1 / (1 + np.exp(-np.clip(X, -60, 60)))
             X = X * Probability
         return Probability[:, 0]
+
+
+Fields = ["RightWords", "RightPieces", "Offset", "Letters", "Pieces", "Punctuation", "Upper", "Digits",
+          "SourceTail", "SourcePunctuation", "SourceLength", "LastPieces", "SourceUpper",
+          "EndMass", "LastMass", "TwoMass", "ThreeMass", "TopMass", "TopDistance",
+          "Second", "SecondGap", "Third", "ThirdGap",
+          "Position", "TailLength", "FixedLength", "EnglishAhead", "EnglishAdded", "EnglishLost",
+          "EnglishPreserved", "RawChange", "Truncated", "Elapsed", "Wait", "SinceCommit",
+          "Repeated", "RepeatedTwice", "RepeatedWords", "KeptAfter", "EnglishStable", "SharedRight",
+          "Vote", "ExactVote", "PrefixVote", "ExactPrefix", "LettersRight", "AtEnd", "SourceNumber",
+          "AfterComma", "SourceFunction", "BeforeName", "CapitalTail", "Content", "ShortTail"]
+
+
+def Lower(Text):
+    return [Clean(Word) for Word in Text.split()]
+
+
+def Head(Words):
+    return [Clean(Word) for Word in Words]
+
+
+class Memory:
+    def __init__(self):
+        self.Previous = []
+        self.Before = []
+        self.English = []
+        self.Raw = []
+        self.Time = 0
+        self.Last = 0
+
+    def Features(self, Answer, Raw, Prefix, Moment):
+        Options, Base = Answer.Pick()
+        Words = Options[0]
+        Original = Answer.Text.split()
+        English = Lower(Answer.Text)
+        Heard = Lower(Raw)
+        Fixed = Lower(Prefix)
+        Begin = len(Fixed)
+        Current = Fixed + Head(Words)
+        Shared = Common(Current, self.Previous)
+        Twice = min(Shared, Common(Current, self.Before))
+        Same = Common(English, self.English)
+        Changed = len(self.Raw) - Common(Heard, self.Raw)
+        Repeat = Common(self.Previous[Begin:], Current[Begin:])
+        if self.Previous[:Begin] != Fixed:
+            Repeat = 0
+        CleanOptions = [Head(Choice) for Choice in Answer.Options]
+        Full = [Common(Choice, Current[Begin:]) for Choice in CleanOptions]
+        Exact = [Common(Choice, Words) for Choice in Answer.Options]
+        Tail = Original[-1]
+        Function = English[-1] in ("a", "an", "the", "of", "for", "at", "by", "to", "in", "on",
+                                   "was", "is", "are", "with", "and", "or", "that", "as", "from", "not")
+        Rows = []
+        for Index, (Word, Vector) in enumerate(zip(Words, Base)):
+            Position = Begin + Index
+            Vote = 0
+            RawVote = 0
+            for Option in Answer.Options:
+                if Index < len(Option):
+                    Vote += int(Clean(Option[Index]) == Current[Position])
+                    RawVote += int(Option[Index] == Word)
+            N = len(Answer.Options)
+            Extra = [min(8, Position), min(10, len(Words)), min(12, Begin),
+                     min(8, max(-5, len(English) - Position)), min(5, len(English) - Same),
+                     min(5, len(self.English) - Same), min(8, Same), min(5, Changed),
+                     len(Heard) > len(English), min(8, Moment / 16000),
+                     min(2, (Moment - self.Time) / 16000), min(3, (Moment - self.Last) / 16000),
+                     Shared > Position, Twice > Position, min(5, Repeat),
+                     min(5, max(0, Shared - Position - 1)), Same == len(self.English) and Same > 0,
+                     min(5, max(-5, Shared - Position)), Vote / N, RawVote / N,
+                     sum(C > Index for C in Full) / N, sum(C > Index for C in Exact) / N,
+                     min(22, sum(map(len, Words[Index + 1:]))), Index + 1 == len(Words),
+                     any(C.isdigit() for C in Tail), "," in Tail or Raw.endswith(","), Function,
+                     Word[:1].isupper() and Position > 0, Tail.istitle(), bool(Clean(Word)), len(Tail) < 3]
+            Rows.append(Vector + [float(Value) for Value in Extra])
+        self.English = English
+        self.Raw = Heard
+        self.Before = self.Previous
+        self.Previous = Current
+        self.Time = Moment
+        if Rows and len(Rows[0]) != len(Fields):
+            raise ValueError(len(Rows[0]))
+        return Words, Rows
+
+
+class Risk:
+    def __init__(self, File):
+        self.Values = dict(np.load(File, allow_pickle = False))
+        if self.Values["fields"].tolist() != Fields:
+            raise ValueError("The feature order differs from the training data")
+
+    def Predict(self, Rows):
+        X = np.asarray(Rows, dtype = np.float32)
+        X = (X - self.Values["mean"]) / self.Values["scale"]
+        X = np.clip(X, -6, 6)
+        for Layer in ["0", "2", "4"]:
+            W = self.Values[Layer + ".weight"]
+            B = self.Values[Layer + ".bias"]
+            X = X @ W.swapaxes(-1, -2) + B[..., None, :]
+            P = 1 / (1 + np.exp(-np.clip(X, -50, 50)))
+            X = X * P
+        if P.ndim == 3:
+            return P.mean(axis = 0)
+        return P
