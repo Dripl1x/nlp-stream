@@ -21,7 +21,7 @@ I trained the v5 classifier on truncated sentences. For v6 I used successive par
 
 The first three words stabilized earlier in v6, but a smaller share of the final translation was stable before the speaker stopped. Edits fell by 28.3%. The BLEU difference was small (+0.20, paired 95% interval −0.78 to 1.19).
 
-[Hikari medium](https://huggingface.co/sbintuitions/hikari-medium/tree/b59fda0d59f4d8c211687dee08748b31b3d2c411) returned no text on 146 recordings. On the 490 clips with two nonempty translations, v6 scored 26.32 BLEU at 1.76 s LAAL and Hikari scored 14.94 at 2.31 s. On the 166 louder clips, Hikari had 0.40 s less lag. I chose the signal level cutoff after observing the omissions.
+[Hikari medium](https://huggingface.co/sbintuitions/hikari-medium) returned no text on 146 recordings. On the 490 clips with two nonempty translations, v6 scored 26.32 BLEU at 1.76 s LAAL and Hikari scored 14.94 at 2.31 s. On the 166 louder clips, Hikari had 0.40 s less lag. I chose the signal level cutoff after observing the omissions.
 
 LAAL uses the audio time at which tokens were committed. I also replayed 12 development clips on an RTX 5070, including processing and queuing. I took the median time to three stable words over three runs for each clip. The average fell from 1.94 s to 1.55 s (Section 6.8 of the report).
 
@@ -34,7 +34,7 @@ I compared [QuickMT](https://huggingface.co/quickmt) policies on the same 21 MCI
 Open either notebook in Jupyter with Python 3.12. Each runs independently. For the saved results, install PyTorch 2.7.1 for your device and the following packages.
 
 ```bash
-pip install numpy scipy matplotlib sacrebleu==2.6.0 PyYAML sentencepiece safetensors ctranslate2==4.9.0
+pip install numpy scipy matplotlib tabulate tqdm sacrebleu==2.6.0 PyYAML sentencepiece safetensors ctranslate2==4.9.0
 pip install --no-deps omnisteval==0.1.10
 ```
 
